@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-11-29)
+
+- Every failure now has `suggestions[]`: concrete changes derived from the run itself, each with a `kind`, what the deliveries showed, what to change and an example for the config's provider. For example, sequential duplicates passing while parallel copies fail is reported as a check then insert race, and a correctly signed event rejected with 4xx points at the JSON body parser.
+- `run_crash_lab` searches the project (or `handlerPaths`) for files that look like webhook handlers and attaches the lines that probably need each change. It is pattern matching, so the result lists `scannedFiles`, and `scan: false` turns it off. `explain_report` accepts `provider` and `handlerPaths` for the same output from a CI report.
+- Uses webhook-crash-lab 0.4.0: the new `retry-after-failure` scenario (fixed between the duplicate checks and ordering) and the `razorpay` and `standard` providers.
+- README: a suggestions table, a comparison with the CLI, webhook-chaos, the Stripe CLI and eslint-plugin-webhook-safety, and install pins at 0.3.0. The skill tells agents to start from the suggestions.
+
 ## 0.2.5 (2026-11-11)
 
 - The server now reports its real version to MCP clients. It was stuck at 0.2.2 since that release. The Claude plugin manifest version is fixed too, and a test keeps both equal to the package version.

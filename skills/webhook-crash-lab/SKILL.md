@@ -19,11 +19,15 @@ business state (for example "credits granted exactly once").
    - `adapter` (`reset` / `snapshot`) + `expect.once`: needed for the duplicate scenarios. Point it at a
      **test database only**, because `reset()` wipes state before every scenario.
    - `sequence`: real event order, for the out-of-order scenario.
+   - `adapter.failNextEffect()`: makes the next business write throw once, for the retry-after-failure scenario.
 3. **Run.** Call the `run_crash_lab` MCP tool with `{ configPath, cwd }`. Without the MCP server, use
    `npx webhook-crash-lab run crash-lab.config.mjs --json crash-lab-report.json`, then
    `explain_report` or read the JSON. Exit codes: 0 pass, 1 failures, 2 config error.
 4. **Fix the handler**, one failure at a time, in the order returned (signature → body → duplicates → ordering).
-   Use each failure's `fix` hint. Typical fixes:
+   Start from each failure's `suggestions`: they are based on what this run saw (for example "parallel copies
+   applied, sequential ones did not" means a check then insert race) and list the lines that probably need the
+   change. The locations come from pattern matching, so read the code before editing; pass `handlerPaths` if
+   the wrong files were scanned. The `fix` hint is the general advice. Typical fixes:
    - raw body for signature checks (`express.raw()`, `await req.text()`), never `express.json()` first;
    - a unique insert on `event.id` (processed-events table) **before** side effects, in the same transaction;
    - BullMQ `queue.add(name, data, { jobId: event.id })`;

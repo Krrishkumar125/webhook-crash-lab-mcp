@@ -1,6 +1,6 @@
 {
   "name": "webhook-crash-lab-mcp",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "mcpName": "io.github.Krrishkumar125/webhook-crash-lab-mcp",
   "description": "MCP server that lets coding agents crash-test webhook handlers and re-run until they survive retries.",
   "license": "MIT",
@@ -65,7 +65,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
     "jiti": "^2.7.0",
-    "webhook-crash-lab": "^0.3.1",
+    "webhook-crash-lab": "^0.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -60,4 +60,21 @@ describe('MCP server', () => {
     const list = await call('list_scenarios', {});
     expect((list.structuredContent?.scenarios as unknown[]).length).toBeGreaterThanOrEqual(8);
   });
+
+  it('run_crash_lab returns suggestions with code locations through the protocol', async () => {
+    const r = await call('run_crash_lab', {
+      configPath: resolve(fixtures, 'broken.config.mjs'),
+      cwd: resolve(fixtures, 'project'),
+      handlerPaths: ['src'],
+    });
+    expect(r.isError).toBeFalsy();
+    const failures = r.structuredContent?.failures as {
+      id: string;
+      suggestions: { kind: string; locations: { file: string; line: number }[] }[];
+    }[];
+    const race = failures.find((f) => f.id === 'duplicate-concurrent');
+    expect(race?.suggestions[0]?.kind).toBe('check-then-insert');
+    expect(race?.suggestions[0]?.locations[0]?.line).toBe(14);
+    expect(r.content[0]?.text).toMatch(/suggestion \(check-then-insert\)/);
+  });
 });

@@ -10,7 +10,7 @@ import {
   type Summary,
 } from './core.js';
 
-export const VERSION = '0.2.5';
+export const VERSION = '0.3.0';
 
 const summaryShape = {
   name: z.string(),
@@ -24,12 +24,22 @@ const summaryShape = {
       fix: z.string(),
       failedChecks: z.array(z.object({ name: z.string(), detail: z.string() })),
       responses: z.array(z.number()),
+      suggestions: z.array(
+        z.object({
+          kind: z.string(),
+          finding: z.string(),
+          change: z.string(),
+          example: z.string().optional(),
+          locations: z.array(z.object({ file: z.string(), line: z.number(), text: z.string() })),
+        }),
+      ),
     }),
   ),
   notTested: z.array(z.string()),
   scenarios: z.array(z.object({ id: z.string(), status: z.string() })),
   nextSteps: z.array(z.string()),
   reportPath: z.string().optional(),
+  scannedFiles: z.array(z.string()).optional(),
 };
 
 async function respond(work: () => Promise<Summary> | Summary) {
@@ -52,7 +62,7 @@ export function createServer(): McpServer {
     {
       title: 'Run webhook-crash-lab',
       description:
-        'Replay hostile webhook deliveries (duplicates, concurrent duplicates, out-of-order events, forged/missing/stale signatures, malformed JSON) against the handler described by a crash-lab config file, and return structured failures with fix hints. Use a TEST database and test secret only. Create a config with `npx webhook-crash-lab init` if none exists.',
+        'Replay hostile webhook deliveries (duplicates, concurrent duplicates, a retry after a failed write, out-of-order events, forged/missing/stale signatures, malformed JSON) against the handler described by a crash-lab config file. Returns failures in fix order, each with concrete suggestions derived from this run (status codes, which related scenarios passed) and the likely lines to change in the project. Fix the handler, then call again with the same arguments until ok is true. Use a TEST database and test secret only. Create a config with `npx webhook-crash-lab init` if none exists.',
       inputSchema: {
         configPath: z
           .string()
@@ -68,6 +78,16 @@ export function createServer(): McpServer {
           .optional()
           .describe('Run only these scenarios'),
         reportPath: z.string().optional().describe('Also write the full JSON report here'),
+        handlerPaths: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Files or directories (relative to cwd) to search for the lines to change; defaults to the whole project',
+          ),
+        scan: z
+          .boolean()
+          .optional()
+          .describe('Set false to skip searching the project for code locations'),
       },
       outputSchema: summaryShape,
       annotations: { readOnlyHint: false, openWorldHint: true },
@@ -93,7 +113,7 @@ export function createServer(): McpServer {
     {
       title: 'Explain a crash-lab report',
       description:
-        'Read a JSON report produced by `webhook-crash-lab run --json <file>` (e.g. from CI) and return the failures in fix order, with why/fix hints and next steps.',
+        'Read a JSON report produced by `webhook-crash-lab run --json <file>` (e.g. from CI) and return the failures in fix order, with concrete suggestions, why/fix hints and next steps. Pass handlerPaths to also get the likely lines to change.',
       inputSchema: {
         reportPath: z.string().optional(),
         report: z
@@ -101,6 +121,16 @@ export function createServer(): McpServer {
           .optional()
           .describe('Report JSON, as text or object'),
         cwd: z.string().optional(),
+        provider: z
+          .enum(['stripe', 'github', 'razorpay', 'standard'])
+          .optional()
+          .describe('Signing scheme of the handler, used for the examples; defaults to stripe'),
+        handlerPaths: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Files or directories to search for the lines to change; no search when omitted',
+          ),
       },
       outputSchema: summaryShape,
       annotations: { readOnlyHint: true, openWorldHint: false },

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { diagnose, scanProject, type SourceFile, type Suggestion } from './diagnose.js';
 import {
   demoConfig,
   loadConfig as loadLabConfig,
@@ -12,6 +13,7 @@ import {
 } from 'webhook-crash-lab';
 
 export type { CrashLabResult, ScenarioId };
+export type { CodeLocation, Suggestion } from './diagnose.js';
 
 /** Fix security first, then duplicates, then ordering: later fixes depend on earlier ones. */
 const PRIORITY: ScenarioId[] = [
@@ -22,6 +24,7 @@ const PRIORITY: ScenarioId[] = [
   'single-valid',
   'duplicate-sequential',
   'duplicate-concurrent',
+  'retry-after-failure',
   'out-of-order',
 ];
 export const SCENARIO_IDS = SCENARIOS.map((s) => s.id) as ScenarioId[];
@@ -33,6 +36,8 @@ export interface Failure {
   fix: string;
   failedChecks: { name: string; detail: string }[];
   responses: number[];
+  /** Concrete changes derived from this run, with likely code locations when the project was scanned. */
+  suggestions: Suggestion[];
 }
 
 export interface Summary {
@@ -45,9 +50,18 @@ export interface Summary {
   scenarios: { id: ScenarioId; status: string }[];
   nextSteps: string[];
   reportPath?: string;
+  /** Files scanned for code locations (relative to cwd). Absent when no scan ran. */
+  scannedFiles?: string[];
 }
 
-export function summarize(result: CrashLabResult, reportPath?: string): Summary {
+export interface SummarizeOptions {
+  reportPath?: string | undefined;
+  provider?: string | undefined;
+  files?: SourceFile[] | undefined;
+}
+
+export function summarize(result: CrashLabResult, opts: SummarizeOptions | string = {}): Summary {
+  const { reportPath, provider, files } = typeof opts === 'string' ? { reportPath: opts } : opts;
   const rank = (id: ScenarioId) => PRIORITY.indexOf(id);
   const failures = result.scenarios
     .filter((s) => s.status === 'fail')
@@ -61,13 +75,14 @@ export function summarize(result: CrashLabResult, reportPath?: string): Summary 
         .filter((c) => c.status === 'fail')
         .map(({ name, detail }) => ({ name, detail })),
       responses: s.responses,
+      suggestions: diagnose(s.id, result, { provider, files }),
     }));
   const notTested = result.scenarios.filter((s) => s.status === 'not-tested').map((s) => s.id);
 
   const nextSteps: string[] = [];
   if (failures.length) {
     nextSteps.push(
-      `Fix in this order: ${failures.map((f) => f.id).join(' → ')}. Each failure has a "fix" hint.`,
+      `Fix in this order: ${failures.map((f) => f.id).join(', ')}. Each failure has "suggestions" based on this run (with likely code locations when the project was scanned) and a general "fix" hint.`,
       'Change the webhook handler (not the test config), then re-run the same tool with the same arguments. Stop when ok is true.',
       'Static checks for the same bugs: eslint-plugin-webhook-safety and eslint-plugin-bullmq.',
     );
@@ -82,7 +97,7 @@ export function summarize(result: CrashLabResult, reportPath?: string): Summary 
   }
   if (notTested.length) {
     nextSteps.push(
-      `${notTested.length} scenario(s) not tested (${notTested.join(', ')}): duplicate checks need an \`adapter\` + \`expect.once\`; out-of-order needs \`sequence\` in the config.`,
+      `${notTested.length} scenario(s) not tested (${notTested.join(', ')}): duplicate checks need an \`adapter\` + \`expect.once\`; out-of-order needs \`sequence\` in the config; retry-after-failure needs \`adapter.failNextEffect\`.`,
     );
   }
   return {
@@ -94,6 +109,7 @@ export function summarize(result: CrashLabResult, reportPath?: string): Summary 
     scenarios: result.scenarios.map((s) => ({ id: s.id, status: s.status })),
     nextSteps,
     ...(reportPath ? { reportPath } : {}),
+    ...(files ? { scannedFiles: files.map((f) => f.file) } : {}),
   };
 }
 
@@ -109,6 +125,10 @@ export interface RunOptions {
   scenarios?: ScenarioId[];
   /** If set, the JSON report is written here too. */
   reportPath?: string;
+  /** Files or directories (relative to cwd) to search for code locations. Defaults to the whole cwd. */
+  handlerPaths?: string[];
+  /** Set false to skip the code scan. */
+  scan?: boolean;
 }
 
 /**
@@ -130,13 +150,19 @@ export async function runFromConfig(opts: RunOptions): Promise<Summary> {
   const result = await runCrashLab(
     opts.scenarios?.length ? { ...config, scenarios: opts.scenarios } : config,
   );
-  const reportPath = opts.reportPath && resolve(opts.cwd ?? process.cwd(), opts.reportPath);
+  const cwd = opts.cwd ?? process.cwd();
+  const reportPath = opts.reportPath && resolve(cwd, opts.reportPath);
   if (reportPath) writeReport(result, reportPath);
-  return summarize(result, reportPath);
+  const files = opts.scan === false || result.ok ? undefined : scanProject(cwd, opts.handlerPaths);
+  return summarize(result, {
+    reportPath,
+    provider: (config as { provider?: string }).provider,
+    files,
+  });
 }
 
 export async function runDemo(mode: 'broken' | 'fixed'): Promise<Summary> {
-  return summarize(await runCrashLab(demoConfig(mode)));
+  return summarize(await runCrashLab(demoConfig(mode)), { provider: 'stripe' });
 }
 
 function isReport(x: unknown): x is CrashLabResult {
@@ -154,6 +180,10 @@ export function explainReport(input: {
   reportPath?: string;
   report?: unknown;
   cwd?: string;
+  /** Signing scheme the handler uses; only changes the examples. Defaults to stripe. */
+  provider?: string;
+  /** Files or directories to search for code locations. No scan when omitted. */
+  handlerPaths?: string[];
 }): Summary {
   let report: unknown = input.report;
   if (input.reportPath) {
@@ -174,7 +204,10 @@ export function explainReport(input: {
     throw new Error(
       'This is not a webhook-crash-lab JSON report (expected ok, summary, scenarios).',
     );
-  return summarize(report, input.reportPath);
+  const files = input.handlerPaths?.length
+    ? scanProject(input.cwd ?? process.cwd(), input.handlerPaths)
+    : undefined;
+  return summarize(report, { reportPath: input.reportPath, provider: input.provider, files });
 }
 
 export function listScenarios() {
@@ -189,7 +222,21 @@ export function renderSummary(s: Summary): string {
   for (const f of s.failures) {
     lines.push('', `✗ ${f.id}: ${f.title}`);
     for (const c of f.failedChecks) lines.push(`  ${c.name}: ${c.detail}`);
-    lines.push(`  why: ${f.why}`, `  fix: ${f.fix}`);
+    lines.push(`  why: ${f.why}`);
+    for (const sug of f.suggestions) {
+      lines.push(`  suggestion (${sug.kind}): ${sug.finding} ${sug.change}`);
+      for (const l of sug.locations) lines.push(`    at ${l.file}:${l.line}  ${l.text}`);
+      if (sug.example) lines.push(...sug.example.split('\n').map((e) => `    | ${e}`));
+    }
+    lines.push(`  fix: ${f.fix}`);
+  }
+  if (s.scannedFiles) {
+    lines.push(
+      '',
+      s.scannedFiles.length
+        ? `Scanned for code locations: ${s.scannedFiles.join(', ')}`
+        : 'No webhook handler files found to point at. Pass handlerPaths to choose where to look.',
+    );
   }
   lines.push('', 'Next steps:', ...s.nextSteps.map((n) => `- ${n}`));
   if (s.reportPath) lines.push(`Report written to ${s.reportPath}`);
