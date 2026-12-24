@@ -1,6 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer } from '../src/index.js';
 
@@ -26,6 +28,7 @@ describe('MCP server', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'explain_report',
+      'init_config',
       'list_scenarios',
       'run_crash_lab',
       'run_demo',
@@ -58,7 +61,30 @@ describe('MCP server', () => {
     const bad = await call('explain_report', { report: '{}' });
     expect(bad.isError).toBe(true);
     const list = await call('list_scenarios', {});
-    expect((list.structuredContent?.scenarios as unknown[]).length).toBeGreaterThanOrEqual(8);
+    const scenarios = list.structuredContent?.scenarios as {
+      id: string;
+      prerequisites: string;
+    }[];
+    expect(scenarios.length).toBeGreaterThanOrEqual(8);
+    expect(scenarios.find((s) => s.id === 'duplicate-sequential')?.prerequisites).toMatch(
+      /adapter.*expect\.once/,
+    );
+    expect(scenarios.find((s) => s.id === 'out-of-order')?.prerequisites).toMatch(/sequence/);
+    expect(list.content[0]?.text).toMatch(/prerequisites:/);
+  });
+
+  it('init_config writes a starter config and refuses to overwrite', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wcl-mcp-server-init-'));
+    const first = await call('init_config', { cwd: dir });
+    expect(first.isError).toBeFalsy();
+    expect(first.structuredContent?.path).toBe(join(dir, 'crash-lab.config.mjs'));
+    expect(first.content[0]?.text).toMatch(/run_crash_lab/);
+    expect(readFileSync(join(dir, 'crash-lab.config.mjs'), 'utf8')).toMatch(
+      /export default defineConfig/,
+    );
+    const second = await call('init_config', { cwd: dir });
+    expect(second.isError).toBe(true);
+    expect(second.content[0]?.text).toMatch(/Refusing to overwrite/);
   });
 
   it('run_crash_lab returns suggestions with code locations through the protocol', async () => {

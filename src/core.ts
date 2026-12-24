@@ -210,8 +210,83 @@ export function explainReport(input: {
   return summarize(report, { reportPath: input.reportPath, provider: input.provider, files });
 }
 
+const PREREQUISITES: Record<ScenarioId, string> = {
+  'single-valid':
+    'none (only target, secret, and event; add adapter and expect.once to assert business state)',
+  'duplicate-sequential': 'adapter and expect.once',
+  'duplicate-concurrent': 'adapter and expect.once',
+  'retry-after-failure': 'adapter with failNextEffect() and expect.once',
+  'out-of-order': 'sequence (events and expected) and adapter',
+  'invalid-signature': 'none (only target, secret, and event)',
+  'missing-signature': 'none (only target, secret, and event)',
+  'stale-timestamp':
+    'none for timestamped providers (stripe, standard); not applicable to github or razorpay',
+  'malformed-json': 'none (only target, secret, and event)',
+};
+
+const STARTER_CONFIG = `// webhook-crash-lab config. Docs: https://github.com/Krrishkumar125/webhook-crash-lab
+import { defineConfig } from 'webhook-crash-lab';
+
+export default defineConfig({
+  // Your running dev server (or import your app and pass (req) => app.fetch(req)).
+  target: 'http://localhost:3000/api/webhooks/stripe',
+  // The signing secret your handler verifies with in this environment.
+  secret: process.env.STRIPE_WEBHOOK_SECRET ?? 'whsec_test_secret',
+  event: {
+    id: 'evt_crashlab_1',
+    type: 'checkout.session.completed',
+    data: { object: { id: 'cs_test_1', metadata: { userId: 'user_1' } } },
+  },
+  // Point these at a TEST database only. reset() runs before every scenario.
+  adapter: {
+    async reset() {
+      // e.g. await prisma.creditLedger.deleteMany();
+    },
+    async observe() {
+      // e.g. return { credits: (await prisma.user.findUnique({ where: { id: 'user_1' } }))?.credits ?? 0 };
+      return {};
+    },
+  },
+  // State after exactly ONE delivery. Keys you leave out are reported as "not tested".
+  expect: { once: {} },
+});
+`;
+
+export interface InitConfigOptions {
+  /** Config file path relative to cwd. Defaults to crash-lab.config.mjs. */
+  path?: string;
+  /** Directory relative paths resolve against. Defaults to process.cwd(). */
+  cwd?: string;
+}
+
+export interface InitConfigResult {
+  path: string;
+  nextStep: string;
+}
+
+/** Write the starter crash-lab config file without overwriting an existing file. */
+export function initConfig(opts: InitConfigOptions = {}): InitConfigResult {
+  const file = opts.path ?? 'crash-lab.config.mjs';
+  const cwd = opts.cwd ?? process.cwd();
+  const written = resolve(cwd, file);
+  if (existsSync(written)) throw new Error(`Refusing to overwrite ${written}`);
+  mkdirSync(dirname(written), { recursive: true });
+  writeFileSync(written, STARTER_CONFIG);
+  return {
+    path: written,
+    nextStep: `Edit target, event, and adapter in ${written}, then call run_crash_lab with configPath "${file}".`,
+  };
+}
+
 export function listScenarios() {
-  return SCENARIOS.map(({ id, title, what, why, fix }) => ({ id, title, what, why, fix }));
+  return SCENARIOS.map(({ id, title, what, why, fix }) => ({
+    id,
+    title,
+    what,
+    why,
+    fix,
+    prerequisites: PREREQUISITES[id],
+  }));
 }
 
 /** Short human/agent-readable rendering of a summary. */

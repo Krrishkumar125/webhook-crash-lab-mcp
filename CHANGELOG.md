@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-24)
+
+- Add `init_config` MCP tool (and `initConfig()` export) to write the starter `crash-lab.config.mjs` without overwriting an existing file (#1).
+- Add `prerequisites` to `list_scenarios` structured output and text output so callers know which config fields each scenario needs before running (#2).
+- Refresh lockfile so transitive `hono` resolves to `>= 4.13.26` (clears GHSA-fchq-xxfc-3c5m).
+
 ## 0.3.0 (2026-11-29)
 
 - Every failure now has `suggestions[]`: concrete changes derived from the run itself, each with a `kind`, what the deliveries showed, what to change and an example for the config's provider. For example, sequential duplicates passing while parallel copies fail is reported as a check then insert race, and a correctly signed event rejected with 4xx points at the JSON body parser.
