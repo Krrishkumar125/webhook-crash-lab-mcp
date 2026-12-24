@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   explainReport,
+  initConfig,
   listScenarios,
   renderSummary,
   runDemo,
@@ -10,7 +11,7 @@ import {
   type Summary,
 } from './core.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 const summaryShape = {
   name: z.string(),
@@ -62,7 +63,7 @@ export function createServer(): McpServer {
     {
       title: 'Run webhook-crash-lab',
       description:
-        'Replay hostile webhook deliveries (duplicates, concurrent duplicates, a retry after a failed write, out-of-order events, forged/missing/stale signatures, malformed JSON) against the handler described by a crash-lab config file. Returns failures in fix order, each with concrete suggestions derived from this run (status codes, which related scenarios passed) and the likely lines to change in the project. Fix the handler, then call again with the same arguments until ok is true. Use a TEST database and test secret only. Create a config with `npx webhook-crash-lab init` if none exists.',
+        'Replay hostile webhook deliveries (duplicates, concurrent duplicates, a retry after a failed write, out-of-order events, forged/missing/stale signatures, malformed JSON) against the handler described by a crash-lab config file. Returns failures in fix order, each with concrete suggestions derived from this run (status codes, which related scenarios passed) and the likely lines to change in the project. Fix the handler, then call again with the same arguments until ok is true. Use a TEST database and test secret only. Create a config with `init_config` (or `npx webhook-crash-lab init`) if none exists.',
       inputSchema: {
         configPath: z
           .string()
@@ -153,6 +154,7 @@ export function createServer(): McpServer {
             what: z.string(),
             why: z.string(),
             fix: z.string(),
+            prerequisites: z.string(),
           }),
         ),
       },
@@ -164,11 +166,53 @@ export function createServer(): McpServer {
         content: [
           {
             type: 'text',
-            text: scenarios.map((s) => `${s.id}: ${s.what}\n  fix: ${s.fix}`).join('\n'),
+            text: scenarios
+              .map(
+                (s) => `${s.id}: ${s.what}\n  prerequisites: ${s.prerequisites}\n  fix: ${s.fix}`,
+              )
+              .join('\n'),
           },
         ],
         structuredContent: { scenarios },
       };
+    },
+  );
+
+  server.registerTool(
+    'init_config',
+    {
+      title: 'Create starter crash-lab config',
+      description:
+        'Write a starter crash-lab config file (same template as npx webhook-crash-lab init). Refuses to overwrite an existing file. Edit target, event, and adapter, then call run_crash_lab with the written path.',
+      inputSchema: {
+        path: z
+          .string()
+          .optional()
+          .describe('Config file path relative to cwd (default: crash-lab.config.mjs)'),
+        cwd: z
+          .string()
+          .optional()
+          .describe('Project directory; defaults to the server working directory'),
+      },
+      outputSchema: {
+        path: z.string(),
+        nextStep: z.string(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    (args) => {
+      try {
+        const result = initConfig(args);
+        return {
+          content: [{ type: 'text' as const, text: `Wrote ${result.path}. ${result.nextStep}` }],
+          structuredContent: result as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: (err as Error).message }],
+        };
+      }
     },
   );
 

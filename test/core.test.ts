@@ -2,7 +2,14 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { explainReport, listScenarios, runDemo, runFromConfig, summarize } from '../src/index.js';
+import {
+  explainReport,
+  initConfig,
+  listScenarios,
+  runDemo,
+  runFromConfig,
+  summarize,
+} from '../src/index.js';
 
 const fixtures = resolve(import.meta.dirname, 'fixtures');
 
@@ -92,10 +99,29 @@ describe('explainReport', () => {
 });
 
 describe('summarize / listScenarios', () => {
-  it('lists every scenario with what/why/fix', () => {
+  it('lists every scenario with what/why/fix and prerequisites', () => {
     const all = listScenarios();
     expect(all.length).toBeGreaterThanOrEqual(8);
-    for (const s of all) expect(s.fix.length).toBeGreaterThan(10);
+    for (const s of all) {
+      expect(s.fix.length).toBeGreaterThan(10);
+      expect(s.prerequisites.length).toBeGreaterThan(0);
+    }
+    const dup = all.find((s) => s.id === 'duplicate-concurrent');
+    expect(dup?.prerequisites).toMatch(/adapter.*expect\.once/);
+    const ooo = all.find((s) => s.id === 'out-of-order');
+    expect(ooo?.prerequisites).toMatch(/sequence/);
+  });
+
+  it('initConfig writes a starter relative to cwd and refuses to overwrite', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wcl-mcp-init-'));
+    const res = initConfig({ path: 'nested/crash-lab.config.mjs', cwd: dir });
+    expect(res.path).toBe(join(dir, 'nested/crash-lab.config.mjs'));
+    expect(res.nextStep).toMatch(/run_crash_lab/);
+    const body = readFileSync(res.path, 'utf8');
+    expect(body).toMatch(/export default defineConfig/);
+    expect(() => initConfig({ path: 'nested/crash-lab.config.mjs', cwd: dir })).toThrow(
+      /Refusing to overwrite/,
+    );
   });
 
   it('marks not-tested scenarios and explains why', () => {

@@ -43,7 +43,7 @@ const names = tools
   .map((t) => t.name)
   .sort()
   .join(',');
-if (names !== 'explain_report,list_scenarios,run_crash_lab,run_demo')
+if (names !== 'explain_report,init_config,list_scenarios,run_crash_lab,run_demo')
   throw new Error(`unexpected tools: ${names}`);
 const broken = await client.callTool({ name: 'run_demo', arguments: { mode: 'broken' } });
 const fixed = await client.callTool({ name: 'run_demo', arguments: { mode: 'fixed' } });
