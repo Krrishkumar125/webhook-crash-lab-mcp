@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { diagnose, scanProject, type SourceFile, type Suggestion } from './diagnose.js';
-import * as lab from 'webhook-crash-lab';
 import {
   demoConfig,
   loadConfig as loadLabConfig,
@@ -225,7 +224,7 @@ const PREREQUISITES: Record<ScenarioId, string> = {
   'malformed-json': 'none (only target, secret, and event)',
 };
 
-const FALLBACK_STARTER_CONFIG = `// webhook-crash-lab config. Docs: https://github.com/Krrishkumar125/webhook-crash-lab
+const STARTER_CONFIG = `// webhook-crash-lab config. Docs: https://github.com/Krrishkumar125/webhook-crash-lab
 import { defineConfig } from 'webhook-crash-lab';
 
 export default defineConfig({
@@ -269,17 +268,10 @@ export interface InitConfigResult {
 export function initConfig(opts: InitConfigOptions = {}): InitConfigResult {
   const file = opts.path ?? 'crash-lab.config.mjs';
   const cwd = opts.cwd ?? process.cwd();
-  const labWriter = (lab as { writeStarterConfig?: (f?: string, dir?: string) => string })
-    .writeStarterConfig;
-  let written: string;
-  if (typeof labWriter === 'function') {
-    written = labWriter(file, cwd);
-  } else {
-    written = resolve(cwd, file);
-    if (existsSync(written)) throw new Error(`Refusing to overwrite ${written}`);
-    mkdirSync(dirname(written), { recursive: true });
-    writeFileSync(written, FALLBACK_STARTER_CONFIG);
-  }
+  const written = resolve(cwd, file);
+  if (existsSync(written)) throw new Error(`Refusing to overwrite ${written}`);
+  mkdirSync(dirname(written), { recursive: true });
+  writeFileSync(written, STARTER_CONFIG);
   return {
     path: written,
     nextStep: `Edit target, event, and adapter in ${written}, then call run_crash_lab with configPath "${file}".`,
@@ -293,7 +285,7 @@ export function listScenarios() {
     what,
     why,
     fix,
-    prerequisites: PREREQUISITES[id] ?? 'none',
+    prerequisites: PREREQUISITES[id],
   }));
 }
 
